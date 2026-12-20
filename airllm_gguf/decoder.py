@@ -164,11 +164,16 @@ def _mapping(reader, arch, config):
 
 class DenseGGUFDecoder(LayerStreaming):
     def __init__(self, reader, *, device=None, dtype=None, max_seq_len=512, prefetching=True,
-                 mmproj=None, clean_memory_per_layer=False, allow_large_models=False):
+                 mmproj=None, clean_memory_per_layer=False, allow_large_models=False,
+                 cpu_cache_mib=0):
         from transformers import AutoConfig, AutoModelForCausalLM, GenerationConfig
 
         if mmproj is not None:
             raise ValueError("This GGUF architecture currently supports text only")
+        if type(cpu_cache_mib) is not int or cpu_cache_mib < 0:
+            raise ValueError("cpu_cache_mib must be a non-negative integer")
+        self._cpu_cache = {}
+        self._cpu_cache_remaining = cpu_cache_mib * 2**20
         self.reader = reader
         self.arch = reader.metadata["general.architecture"]
         reader.check_parameter_limit(allow_large_models)
@@ -221,6 +226,9 @@ class DenseGGUFDecoder(LayerStreaming):
             layer.register_forward_hook(self._post_hook, always_call=True)
 
     def load_layer_to_cpu(self, layer_name):
+        cached = self._cpu_cache.get(layer_name)
+        if cached is not None:
+            return cached
         result = {}
         for name, (source, ops, expected) in self._chunks[layer_name].items():
             offset = self.arch == "gemma3" and source.endswith("norm.weight")
@@ -236,4 +244,14 @@ class DenseGGUFDecoder(LayerStreaming):
             if tuple(weight.shape) != expected:
                 raise ValueError(f"GGUF shape mismatch after conversion for {source}")
             result[name] = weight.to(self.running_dtype)
+        if self._cpu_cache_remaining:
+            # Count backing storage so a converted tensor view cannot exceed the budget.
+            layer_bytes = sum(weight.untyped_storage().nbytes() for weight in result.values())
+            if layer_bytes <= self._cpu_cache_remaining:
+                self._cpu_cache[layer_name] = result
+                self._cpu_cache_remaining -= layer_bytes
         return result
+
+    def close(self):
+        super().close()
+        self._cpu_cache.clear()

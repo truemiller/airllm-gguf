@@ -3,7 +3,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import numpy as np
 import torch
@@ -12,6 +12,7 @@ from torch.nn import functional as F
 
 from airllm_gguf import AutoModel
 from airllm_gguf.airllm_gguf_qwen import _RoutedExperts
+from airllm_gguf.decoder import DenseGGUFDecoder
 from airllm_gguf.gguf_reader import GGUFReader, TensorInfo, _decode_cpu, _decode_cuda, _decode_k
 
 
@@ -21,6 +22,28 @@ def _string(text):
 
 
 class TestGGUFStreaming(unittest.TestCase):
+    def test_dense_cache_reuses_only_layers_that_fit_and_releases_them(self):
+        model = DenseGGUFDecoder.__new__(DenseGGUFDecoder)
+        model.arch = "qwen3"
+        model.running_dtype = torch.float32
+        model._cpu_cache = {}
+        model._cpu_cache_remaining = 16
+        model._chunks = {
+            layer: {f"{layer}.weight": (layer, (), (4,))}
+            for layer in ("first", "second")
+        }
+        model.reader = SimpleNamespace(tensor=Mock(side_effect=lambda *args: torch.zeros(4)))
+        first = model.load_layer_to_cpu("first")
+        self.assertIs(model.load_layer_to_cpu("first"), first)
+        self.assertEqual(model._cpu_cache_remaining, 0)
+        second = model.load_layer_to_cpu("second")
+        self.assertIsNot(model.load_layer_to_cpu("second"), second)
+        self.assertEqual(model.reader.tensor.call_count, 3)
+        with patch("airllm_gguf.streaming.LayerStreaming.close") as close:
+            model.close()
+            close.assert_called_once()
+        self.assertEqual(model._cpu_cache, {})
+
     def test_local_path_dispatches_before_hub_lookup(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "model.gguf"

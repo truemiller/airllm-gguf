@@ -35,8 +35,12 @@ def main():
     parser.add_argument("--tokens", type=int, default=8)
     parser.add_argument("--repeat", type=int, default=2)
     parser.add_argument("--threads", type=int, default=4)
+    parser.add_argument("--cpu-cache-mib", type=int, default=0,
+                        help="Decoded weight cache in system RAM for dense models")
     parser.add_argument("--max-vram-gib", type=float, help="PyTorch allocator cap for this process")
     args = parser.parse_args()
+    if args.cpu_cache_mib < 0:
+        parser.error("--cpu-cache-mib must be non-negative")
     torch.set_num_threads(args.threads)
     device = torch.device(args.device)
     cuda = device.type == "cuda"
@@ -47,8 +51,9 @@ def main():
         torch.cuda.set_per_process_memory_fraction(min(args.max_vram_gib * 2**30 / capacity, 1), device)
 
     start = perf_counter()
+    cache_options = {"cpu_cache_mib": args.cpu_cache_mib} if args.cpu_cache_mib else {}
     model = AutoModel.from_pretrained(args.model, device=device, mmproj=args.mmproj,
-                                      max_seq_len=args.context)
+                                      max_seq_len=args.context, **cache_options)
     try:
         print(json.dumps({"open_seconds": round(perf_counter() - start, 3)}), flush=True)
         question = "What is the capital of France? Give only the city name."

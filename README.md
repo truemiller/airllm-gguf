@@ -12,6 +12,8 @@ Code adapted from: https://github.com/lyogavin/airllm
 
 Each pair uses the same checkpoint, 25 input tokens and 16 output tokens. Memory is the peak increase across the GPU. Time includes prompt processing and starts after the model loads. [Full measurements and test setup](BENCHMARK.md#matched-text-generation)
 
+The chart uses the default streaming settings. For dense text models, an optional cache in system RAM can skip repeated weight decoding while keeping the GPU streaming schedule. [Cache measurements](BENCHMARK.md#dense-weight-cache)
+
 ## Why GGUF matters here
 
 GGUF packages model weights and metadata for inference. Hugging Face often has several GGUF builds of the same checkpoint at different quantisation levels. A smaller file can still exceed your VRAM budget once the runner accounts for weights, the attention cache and temporary buffers. [Hugging Face guide to GGUF](https://huggingface.co/docs/hub/gguf)
@@ -71,6 +73,8 @@ finally:
 ```
 
 For CUDA, set `device="cuda:0"`. For images, use an environment with vision support, pass `mmproj="model.mmproj-f16.gguf"` when opening the model, and use `model.processor` to render the chat prompt and prepare the image input. The benchmark includes a complete image example.
+
+On a dense text model such as Qwen3 0.6B, pass `cpu_cache_mib=1536` to `AutoModel.from_pretrained` to keep up to 1,536 MiB of decoded weights in system RAM. The cache fills as the model runs and releases its weights when you close the model. GPU weights are still streamed per layer. Leave the option off for the default low-RAM mode or when using the 30B mixture-of-experts loader.
 
 ## Benchmark
 

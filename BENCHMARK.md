@@ -15,6 +15,21 @@ Time covers one generation request per loader and model, including prompt proces
 
 AirLLM used PyTorch 2.11.0 with CUDA 12.8 and Transformers 5.27.1, with a 1 GiB PyTorch allocator cap on the 30B run. llama.cpp used the LM Studio CUDA backend 2.87.0 (commit `0980447`), with all layers on the GPU for Qwen3 0.6B. For Qwen3-VL 30B it kept the expert weights for the first 24 layers in system RAM and offloaded the remaining model weights to the GPU.
 
+## Dense weight cache
+
+In a separate four-output-token profile of Qwen3 0.6B, the uncached run took 17.0 seconds. CPU dequantisation accounted for 13.2 seconds of cumulative time across 3,324 calls. Tensor placement and eviction accounted for 1.4 seconds. These timings can overlap because the loader prefetches on a background thread. The loader unpacked the same GGUF weights for each token.
+
+We repeated the 25-input-token, 16-output-token request on the RTX 4080 with and without `cpu_cache_mib=1536`. Both runs started with an empty cache and generated the same 16 token IDs.
+
+| Qwen3 0.6B Q4_0 | Time to first token | Time for 16 tokens | Peak PyTorch-reserved GPU memory | Retained decoded weights in system RAM |
+| --- | ---: | ---: | ---: | ---: |
+| Default streaming | 4.52 s | 67.6 s | 606 MiB | 0 MiB |
+| Streaming with CPU cache | 4.75 s | 10.4 s | 606 MiB | 1,434 MiB |
+
+The cache avoids repeated CPU decoding after the first token. It retains decoded CPU tensors and still transfers and evicts one layer at a time on the GPU. The 606 MiB figures use PyTorch's allocator metric. The earlier chart uses GPU-wide memory readings.
+
+The Qwen3-VL 30B mixture-of-experts loader still streams its selected expert weights. We repeated the earlier two-token text test under a 1 GiB allocator cap. It generated "Paris.", peaked at the same 622 MiB of PyTorch-reserved memory and had zero materialised model parameters after generation.
+
 ## Earlier short tests
 
 The test host used Windows, a Ryzen 9 5950X, 64 GiB of system RAM and a 16 GiB RTX 4080. The Qwen3-VL-30B-A3B Q4_K_M checkpoint was 17.28 GiB on disk. The tests used short prompts with a 4,096-token context configured. These measurements are for the stated workloads and software, and do not establish a minimum physical GPU size.
