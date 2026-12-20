@@ -1,3 +1,5 @@
+<sub>This repository was vibe coded using OpenAI Codex.</sub>
+
 # AirLLM GGUF
 
 **Run a large AI model on your own computer when the whole model is too big to fit in your graphics card's memory.** AirLLM GGUF loads one part of the model at a time, uses it, then frees that space for the next part. It reads the existing GGUF model file directly. The extra loading makes replies slower.
