@@ -12,7 +12,7 @@ from torch.nn import functional as F
 
 from airllm_gguf import AutoModel
 from airllm_gguf.airllm_gguf_qwen import _RoutedExperts
-from airllm_gguf.gguf_reader import GGUFReader, _decode_cuda, _decode_k
+from airllm_gguf.gguf_reader import GGUFReader, TensorInfo, _decode_cpu, _decode_cuda, _decode_k
 
 
 def _string(text):
@@ -25,9 +25,10 @@ class TestGGUFStreaming(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "model.gguf"
             path.touch()
-            with patch("airllm_gguf.AirLLMGGUFQwen") as loader:
+            with patch("airllm_gguf.GGUFReader") as read, patch("airllm_gguf.AirLLMGGUFQwen") as loader:
+                read.return_value.metadata = {"general.architecture": "qwen3vlmoe"}
                 AutoModel.from_pretrained(path, device="cpu")
-                loader.assert_called_once_with(path, device="cpu")
+                loader.assert_called_once_with(path, _reader=read.return_value, device="cpu")
             with self.assertRaisesRegex(ValueError, "existing local"):
                 AutoModel.from_pretrained("org/remote-model")
 
@@ -37,12 +38,40 @@ class TestGGUFStreaming(unittest.TestCase):
             path = root / "model.gguf"
             path.touch()
             (root / "model.mmproj-f16.gguf").touch()
-            with patch("airllm_gguf.AirLLMGGUFQwen") as loader:
+            with patch("airllm_gguf.GGUFReader") as read, patch("airllm_gguf.DenseGGUFDecoder") as loader:
+                read.return_value.metadata = {"general.architecture": "qwen3"}
                 AutoModel.from_pretrained(root)
-                loader.assert_called_once_with(path)
+                read.assert_called_once_with(path)
+                loader.assert_called_once_with(read.return_value)
             (root / "model-f16.gguf").touch()
             with self.assertRaisesRegex(ValueError, "no unique model"):
                 AutoModel.from_pretrained(root)
+
+    def test_unknown_architecture_closes_reader(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "model.gguf"
+            path.touch()
+            with patch("airllm_gguf.GGUFReader") as read:
+                read.return_value.metadata = {"general.architecture": "unsupported"}
+                with self.assertRaisesRegex(ValueError, "Unsupported GGUF architecture"):
+                    AutoModel.from_pretrained(path)
+                read.return_value.close.assert_called_once()
+
+    def test_40b_limit_is_checked_without_reading_weights(self):
+        reader = GGUFReader.__new__(GGUFReader)
+        reader.tensors = {"weight": TensorInfo((200_000, 200_000), 12, 0)}
+        with self.assertRaisesRegex(ValueError, "40 billion"):
+            reader.check_parameter_limit()
+        reader.check_parameter_limit(allow_large_models=True)
+
+    def test_small_block_quants_decode_order_and_signed_values(self):
+        delta = np.array([0.5], dtype="<f2").view(np.uint8)
+        q4 = np.concatenate([delta, np.full(16, 0xC2, dtype=np.uint8)])
+        np.testing.assert_array_equal(_decode_cpu(q4[None, :], 2)[0], [-3] * 16 + [2] * 16)
+        q5 = np.concatenate([delta, [255, 255, 0, 0], np.full(16, 0xC2, dtype=np.uint8)]).astype(np.uint8)
+        np.testing.assert_array_equal(_decode_cpu(q5[None, :], 6)[0], [1] * 16 + [-2] * 16)
+        q8 = np.concatenate([delta, np.arange(-16, 16, dtype=np.int8).view(np.uint8)])
+        np.testing.assert_array_equal(_decode_cpu(q8[None, :], 8)[0], np.arange(-16, 16) * 0.5)
 
     def test_reader_discards_checkpoint_chat_template(self):
         header = b"GGUF" + struct.pack("<IQQ", 3, 1, 1)
@@ -83,6 +112,17 @@ class TestGGUFStreaming(unittest.TestCase):
         minima = np.array([1, 2, 3, 4] + [34] * 4)
         expected = 0.5 * quant * scales - 0.25 * minima
         np.testing.assert_array_equal(_decode_k(raw, 12).reshape(8, 32),
+                                      np.repeat(expected[:, None], 32, axis=1))
+
+    def test_q5k_adds_the_high_bit_to_the_right_subblocks(self):
+        raw = np.zeros((1, 176), dtype=np.uint8)
+        raw[:, :2] = np.array([1], dtype="<f2").view(np.uint8)
+        raw[:, 4:8] = 1
+        raw[:, 12:16] = 1
+        raw[:, 16:48] = 0b10100101
+        raw[:, 48:] = 0x53
+        expected = np.array([19, 5, 19, 5, 3, 21, 3, 21])
+        np.testing.assert_array_equal(_decode_cpu(raw, 13).reshape(8, 32),
                                       np.repeat(expected[:, None], 32, axis=1))
 
     def test_q6k_decodes_signed_scales_and_bit_planes(self):

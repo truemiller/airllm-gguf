@@ -14,9 +14,11 @@ import torch
 
 _SCALARS = {0: "B", 1: "b", 2: "H", 3: "h", 4: "I", 5: "i",
             6: "f", 7: "?", 10: "Q", 11: "q", 12: "d"}
-_LAYOUTS = {0: (1, 4), 1: (1, 2), 12: (256, 144), 14: (256, 210)}
+_LAYOUTS = {0: (1, 4), 1: (1, 2), 2: (32, 18), 6: (32, 22), 8: (32, 34),
+            12: (256, 144), 13: (256, 176), 14: (256, 210), 30: (1, 2)}
 _HEADER_LIMIT = 128 * 2**20
-_ARRAY_LIMIT = 262_144
+_ARRAY_LIMIT = 524_288
+_HEADER_ARRAY_VALUES_LIMIT = 2_000_000
 _STRING_LIMIT = 2**20
 _ENTRY_LIMIT = 4096
 
@@ -39,6 +41,7 @@ class GGUFReader:
             if not stat.S_ISREG(info.st_mode):
                 raise ValueError("Expected a regular local GGUF file")
             size = info.st_size
+            array_values = 0
 
             def read(count):
                 position = stream.tell()
@@ -55,6 +58,7 @@ class GGUFReader:
                 return struct.unpack("<" + fmt, read(struct.calcsize("<" + fmt)))[0]
 
             def value(kind):
+                nonlocal array_values
                 if kind == 8:
                     length = scalar("Q")
                     if length > _STRING_LIMIT:
@@ -62,8 +66,10 @@ class GGUFReader:
                     return read(length).decode("utf-8")
                 if kind == 9:
                     element, count = scalar("I"), scalar("Q")
+                    array_values += count
                     if (element not in _SCALARS and element != 8
-                            or count > min(_ARRAY_LIMIT, size - stream.tell())):
+                            or count > min(_ARRAY_LIMIT, size - stream.tell())
+                            or array_values > _HEADER_ARRAY_VALUES_LIMIT):
                         raise ValueError("Invalid GGUF metadata array")
                     return [value(element) for _ in range(count)]
                 if kind not in _SCALARS:
@@ -120,6 +126,14 @@ class GGUFReader:
     def close(self):
         self._mapped.close()
 
+    def check_parameter_limit(self, allow_large_models=False):
+        count = sum(prod(tensor.shape) for tensor in self.tensors.values())
+        if count >= 40_000_000_000 and not allow_large_models:
+            raise ValueError(
+                "GGUF contains 40 billion or more stored tensor elements. "
+                "Set allow_large_models=True to try an otherwise compatible file at your own risk."
+            )
+
     def tensor(self, name, dtype, *, index=None):
         shape, kind, offset = self.tensors[name]
         if index is not None:
@@ -135,10 +149,7 @@ class GGUFReader:
         for first in range(0, count, 4096 * (256 // block)):
             last = min(count, first + 4096 * (256 // block))
             chunk = raw[first * width:last * width]
-            if kind in (0, 1):
-                values = chunk.view("<f4" if kind == 0 else "<f2").copy()
-            else:
-                values = _decode_k(chunk.reshape(-1, width), kind)
+            values = _decode_cpu(chunk.reshape(-1, width), kind)
             result[first * block:last * block].copy_(torch.from_numpy(values.reshape(-1)))
         return result.reshape(shape)
 
@@ -152,26 +163,45 @@ class GGUFReader:
         packed = np.stack([np.frombuffer(self._mapped, dtype=np.uint8, count=size,
                                          offset=start + i * size) for i in indices])
         shape = (len(indices), *entry.shape[1:])
-        if entry.kind in (0, 1):
-            data = packed.view("<f4" if entry.kind == 0 else "<f2")
-            return torch.from_numpy(data.reshape(shape)).to(device=device, dtype=dtype)
-        if device.type != "cuda":
-            data = _decode_k(packed.reshape(-1, width), entry.kind)
+        if device.type != "cuda" or entry.kind not in (12, 14):
+            data = _decode_cpu(packed.reshape(-1, width), entry.kind)
             return torch.from_numpy(data.reshape(shape)).to(device=device, dtype=dtype)
         raw = torch.from_numpy(packed).to(device).reshape(-1, width)
         return _decode_cuda(raw, entry.kind).reshape(shape).to(dtype)
 
 
+def _decode_cpu(raw, kind):
+    if kind in (0, 1):
+        return raw.view("<f4" if kind == 0 else "<f2").copy()
+    if kind == 30:
+        return (raw.view("<u2").astype("<u4") << 16).view("<f4")
+    if kind in (2, 6, 8):
+        delta = raw[:, :2].view("<f2").astype(np.float32)
+        payload = raw[:, 2:]
+        if kind == 8:
+            return delta * payload.view(np.int8)
+        low = payload[:, 4:] if kind == 6 else payload
+        codes = np.concatenate((low & 15, low >> 4), axis=1).astype(np.int8)
+        if kind == 6:
+            high = np.unpackbits(payload[:, :4], axis=1, bitorder="little")
+            codes += (high << 4).astype(np.int8)
+        codes -= 16 if kind == 6 else 8
+        return delta * codes
+    return _decode_k(raw, kind)
+
 def _decode_k(raw, kind):
     """Unpack GGML superblocks into float32 before converting to the model dtype."""
-    if kind == 12:
+    if kind in (12, 13):
         scale = raw[:, :2].view("<f2").astype(np.float32)
         offset = raw[:, 2:4].view("<f2").astype(np.float32)
         a, b, packed = np.split(raw[:, 4:16], 3, axis=1)
         multipliers = np.concatenate((a & 63, (packed & 15) + ((a >> 6) * 16)), axis=1)
         minima = np.concatenate((b & 63, (packed >> 4) + ((b >> 6) * 16)), axis=1)
-        qs = raw[:, 16:].reshape(-1, 4, 32)
+        qs = raw[:, 48 if kind == 13 else 16:].reshape(-1, 4, 32)
         qs = np.stack((qs & 15, qs >> 4), axis=2).reshape(-1, 8, 32)
+        if kind == 13:
+            high = raw[:, None, 16:48] >> np.arange(8, dtype=np.uint8)[None, :, None]
+            qs |= (high & 1) << 4
         return (scale * multipliers)[:, :, None] * qs - (offset * minima)[:, :, None]
     low = raw[:, :128].reshape(-1, 2, 64)
     low = np.stack((low & 15, low >> 4), axis=2).reshape(-1, 2, 4, 32)

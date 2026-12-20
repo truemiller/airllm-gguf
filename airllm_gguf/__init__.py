@@ -3,6 +3,8 @@
 from pathlib import Path
 
 from .airllm_gguf_qwen import AirLLMGGUFQwen
+from .decoder import TEXT_ARCHITECTURES, DenseGGUFDecoder
+from .gguf_reader import GGUFReader
 
 __all__ = ["AutoModel"]
 
@@ -19,4 +21,15 @@ class AutoModel:
             path = models[0]
         if path.suffix.lower() != ".gguf" or not path.is_file():
             raise ValueError("Pass an existing local .gguf model file")
-        return AirLLMGGUFQwen(path, **options)
+        reader = GGUFReader(path)
+        try:
+            architecture = reader.metadata.get("general.architecture")
+            if architecture == "qwen3vlmoe":
+                return AirLLMGGUFQwen(path, _reader=reader, **options)
+            if architecture in TEXT_ARCHITECTURES:
+                return DenseGGUFDecoder(reader, **options)
+            supported = ", ".join(sorted(TEXT_ARCHITECTURES | {"qwen3vlmoe"}))
+            raise ValueError(f"Unsupported GGUF architecture {architecture!r}. Supported: {supported}")
+        except BaseException:
+            reader.close()
+            raise

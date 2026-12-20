@@ -1,8 +1,6 @@
 """Stream local Qwen3-VL MoE GGUF checkpoints through the AirLLM hooks."""
 
-from concurrent.futures import ThreadPoolExecutor
 from functools import cached_property
-from threading import Lock
 
 from accelerate import init_empty_weights
 from accelerate.utils import set_module_tensor_to_device
@@ -188,13 +186,14 @@ def _check_shape(reader, name, expected):
 
 class AirLLMGGUFQwen(LayerStreaming):
     def __init__(self, path, *, device=None, dtype=None, max_seq_len=512, prefetching=True,
-                 mmproj=None, clean_memory_per_layer=False):
+                 mmproj=None, clean_memory_per_layer=False, _reader=None, allow_large_models=False):
         try:
             from transformers import GenerationConfig, Qwen3VLMoeConfig
         except ImportError as error:
             raise ImportError("Install the Transformers version specified by AirLLM GGUF") from error
 
-        self.reader = GGUFReader(path)
+        self.reader = _reader if _reader is not None else GGUFReader(path)
+        self.reader.check_parameter_limit(allow_large_models)
         architecture = self.reader.metadata.get("general.architecture")
         if architecture != "qwen3vlmoe":
             raise ValueError(f"Unsupported AirLLM GGUF architecture: {architecture!r}")
@@ -202,18 +201,7 @@ class AirLLMGGUFQwen(LayerStreaming):
         if type(max_seq_len) is not int or not 0 < max_seq_len <= text["max_position_embeddings"]:
             raise ValueError("max_seq_len is outside the checkpoint context range")
         self.max_seq_len = max_seq_len
-        self.device = torch.device(device or ("cuda:0" if torch.cuda.is_available() else "cpu"))
-        if self.device.type not in {"cpu", "cuda"}:
-            raise ValueError("AirLLM GGUF supports CPU and CUDA devices")
-        self.running_dtype = dtype or (torch.float32 if self.device.type == "cpu" else torch.bfloat16)
-        self.dtype = self.running_dtype
-        self.clean_memory_per_layer = clean_memory_per_layer
-        self.prefetching = prefetching
-        self._prefetch_future = None
-        self._prefetched_idx = None
-        self._executor = None
-        self._request_lock = Lock()
-        self._closed = False
+        self._configure_runtime(device, dtype, prefetching, clean_memory_per_layer)
         self.tokenizer = _tokenizer(self.reader.metadata, max_seq_len)
         self.projector = GGUFReader(mmproj) if mmproj is not None else None
         vision = (self._vision_config(text["hidden_size"]) if self.projector is not None
@@ -382,52 +370,3 @@ class AirLLMGGUFQwen(LayerStreaming):
     def load_layer_to_cpu(self, layer_name):
         return {f"{layer_name}.{parameter}": self.reader.tensor(source, self.running_dtype)
                 for parameter, source in self._mapping[layer_name].items()}
-
-    def _run(self, function, *args, **kwargs):
-        # The executor and prefetch state belong to a single forward or generation request.
-        if not self._request_lock.acquire(blocking=False):
-            raise RuntimeError("This AirLLM GGUF model already has an active request")
-        try:
-            if self._closed:
-                raise RuntimeError("This AirLLM GGUF model is closed")
-            if self.prefetching:
-                self._executor = ThreadPoolExecutor(max_workers=1)
-            with torch.inference_mode():
-                return function(*args, **kwargs)
-        finally:
-            if self._executor is not None:
-                self._executor.shutdown(wait=True, cancel_futures=True)
-                self._executor = None
-            self._prefetch_future = None
-            self._prefetched_idx = None
-            self._request_lock.release()
-
-    def close(self):
-        """Release the local file mappings once the current request is finished."""
-        with self._request_lock:
-            if self._closed:
-                return
-            self.reader.close()
-            if self.projector is not None:
-                self.projector.close()
-            self._closed = True
-
-    def generate(self, *args, **kwargs):
-        inputs = kwargs.get("input_ids", kwargs.get("inputs", args[0] if args else None))
-        embeds = kwargs.get("inputs_embeds")
-        prompt = inputs.shape[-1] if isinstance(inputs, torch.Tensor) else (
-            embeds.shape[-2] if isinstance(embeds, torch.Tensor) else 1)
-        config = kwargs.get("generation_config") or self.generation_config
-        budget = kwargs.get("max_new_tokens", config.max_new_tokens)
-        length = kwargs.get("max_length")
-        if (prompt >= self.max_seq_len or budget is not None and prompt + budget > self.max_seq_len
-                or budget is None and length is not None and length > self.max_seq_len):
-            raise ValueError("Requested generation exceeds max_seq_len")
-        if budget is None and length is None:
-            kwargs["max_new_tokens"] = min(config.max_length or 20, self.max_seq_len - prompt)
-        return self._run(self.model.generate, *args, **kwargs)
-
-    def forward(self, *args, **kwargs):
-        return self._run(self.model, *args, **kwargs)
-
-    __call__ = forward
