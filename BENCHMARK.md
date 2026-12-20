@@ -2,16 +2,19 @@
 
 ## Matched text generation
 
-Each pair of runs used the same checkpoint, prompt token IDs, 4,096-token context and 16 generated tokens. The prompt was "List the integers from 1 to 50 in order, separated by spaces." It was formatted and tokenised once per model with AirLLM's chat template, then passed as token IDs to both loaders. Both loaders used greedy decoding and four CPU threads. Neither used a vision projector.
+All runs for a model used the same checkpoint, prompt token IDs, 4,096-token context and 16 generated tokens. The prompt was "List the integers from 1 to 50 in order, separated by spaces." It was formatted and tokenised once per model with AirLLM's chat template, then passed as token IDs to both loaders. Both loaders used greedy decoding and four CPU threads. Neither used a vision projector.
 
 | Checkpoint | Loader | Prompt tokens | Output tokens | Peak added GPU memory | Generation time |
 | --- | --- | ---: | ---: | ---: | ---: |
-| Qwen3 0.6B Q4_0 | AirLLM GGUF | 25 | 16 | 1.01 GiB | 99.0 s |
+| Qwen3 0.6B Q4_0 | AirLLM without cache | 25 | 16 | 0.95 GiB | 75.5 s |
+| Qwen3 0.6B Q4_0 | AirLLM with CPU cache | 25 | 16 | 0.86 GiB | 11.0 s |
 | Qwen3 0.6B Q4_0 | llama.cpp | 25 | 16 | 1.05 GiB | 0.39 s |
 | Qwen3-VL 30B-A3B Q4_K_M | AirLLM GGUF | 25 | 16 | 1.70 GiB | 237.1 s |
 | Qwen3-VL 30B-A3B Q4_K_M | llama.cpp | 25 | 16 | 9.85 GiB | 1.83 s |
 
-Time covers one generation request per loader and model, including prompt processing and excluding model startup. Peak added GPU memory is the highest whole-device reading during model startup and generation minus the median idle reading immediately before startup. The sampler ran about every 50 ms. Desktop GPU activity can affect both readings.
+Time covers a single generation request per configuration, including prompt processing and excluding model startup. Peak added GPU memory is the highest whole-device reading during model startup and generation minus the median idle reading immediately before startup. The sampler ran about every 50 ms. Desktop GPU activity can affect both readings.
+
+The 0.6B AirLLM timings are from a fresh pair of runs, with each process starting with an empty cache. The cached run used `cpu_cache_mib=1536`. Both runs produced the same 16 token IDs. The llama.cpp and 30B measurements are from the original matched comparison.
 
 AirLLM used PyTorch 2.11.0 with CUDA 12.8 and Transformers 5.27.1, with a 1 GiB PyTorch allocator cap on the 30B run. llama.cpp used the LM Studio CUDA backend 2.87.0 (commit `0980447`), with all layers on the GPU for Qwen3 0.6B. For Qwen3-VL 30B it kept the expert weights for the first 24 layers in system RAM and offloaded the remaining model weights to the GPU.
 
@@ -26,7 +29,7 @@ We repeated the 25-input-token, 16-output-token request on the RTX 4080 with and
 | Default streaming | 4.52 s | 67.6 s | 606 MiB | 0 MiB |
 | Streaming with CPU cache | 4.75 s | 10.4 s | 606 MiB | 1,434 MiB |
 
-The cache avoids repeated CPU decoding after the first token. It retains decoded CPU tensors and still transfers and evicts one layer at a time on the GPU. The 606 MiB figures use PyTorch's allocator metric. The earlier chart uses GPU-wide memory readings.
+The cache avoids repeated CPU decoding after the first token. It retains decoded CPU tensors and still transfers and evicts one layer at a time on the GPU. The 606 MiB figures use PyTorch's allocator metric. The README chart uses the separate GPU-wide measurements above.
 
 The Qwen3-VL 30B mixture-of-experts loader still streams its selected expert weights. We repeated the earlier two-token text test under a 1 GiB allocator cap. It generated "Paris.", peaked at the same 622 MiB of PyTorch-reserved memory and had zero materialised model parameters after generation.
 

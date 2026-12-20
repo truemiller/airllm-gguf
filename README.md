@@ -8,11 +8,11 @@ Code adapted from: https://github.com/lyogavin/airllm
 
 **The trade-off is speed.** On an RTX 4080, AirLLM ran Qwen3-VL 30B with **1.70 GiB** of added GPU memory versus **9.85 GiB** with llama.cpp. Generating the same 16-token budget took **237.1 seconds** with AirLLM and **1.83 seconds** with llama.cpp.
 
-![Grouped bars for peak added GPU memory and time to generate 16 tokens. On Qwen3 0.6B, AirLLM used 1.01 GiB and took 99.0 s, while llama.cpp used 1.05 GiB and took 0.39 s. On Qwen3-VL 30B, AirLLM used 1.70 GiB and took 237.1 s, while llama.cpp used 9.85 GiB and took 1.83 s.](docs/rtx-4080-benchmark.png)
+![Grouped bars for peak added GPU memory and time to generate 16 tokens. Qwen3 0.6B measured 0.95 GiB and 75.5 s with AirLLM without cache, 0.86 GiB and 11.0 s with the CPU cache, and 1.05 GiB and 0.39 s with llama.cpp. Qwen3-VL 30B measured 1.70 GiB and 237.1 s with AirLLM, and 9.85 GiB and 1.83 s with llama.cpp.](docs/rtx-4080-benchmark.png)
 
-Each pair uses the same checkpoint, 25 input tokens and 16 output tokens. Memory is the peak increase across the GPU. Time includes prompt processing and starts after the model loads. [Full measurements and test setup](BENCHMARK.md#matched-text-generation)
+All runs for a model use the same checkpoint, 25 input tokens and 16 output tokens. Memory is the peak increase across the GPU. Time includes prompt processing and starts after the model loads. [Full measurements and test setup](BENCHMARK.md#matched-text-generation)
 
-The chart uses the default streaming settings. For dense text models, an optional cache in system RAM can skip repeated weight decoding while keeping the GPU streaming schedule. [Cache measurements](BENCHMARK.md#dense-weight-cache)
+The 0.6B cache run uses a 1,536 MiB budget in system RAM to avoid decoding the same weights for every token. The 30B model uses its usual layer and expert streaming. [Cache measurements](BENCHMARK.md#dense-weight-cache)
 
 ## Why GGUF matters here
 
