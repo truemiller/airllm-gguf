@@ -1,0 +1,26 @@
+[project]
+name = "airllm-gguf-cpu-environment"
+version = "0.1.0"
+requires-python = ">=3.11"
+dependencies = ["airllm-gguf", "torch"]
+
+[project.optional-dependencies]
+vision = ["airllm-gguf[vision]", "torchvision"]
+
+[dependency-groups]
+build = ["setuptools==84.2.1"]
+
+[tool.uv.sources]
+airllm-gguf = { path = "../..", editable = true }
+torch = [{ index = "pytorch-cpu", marker = "sys_platform == 'win32' or sys_platform == 'linux'" }]
+torchvision = [{ index = "pytorch-cpu", marker = "sys_platform == 'win32' or sys_platform == 'linux'" }]
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
+
+[[tool.uv.index]]
+name = "pypi"
+url = "https://pypi.org/simple"
+default = true

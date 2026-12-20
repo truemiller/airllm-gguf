@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=77"]
+requires = ["setuptools==84.2.1"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -10,10 +10,20 @@ readme = "README.md"
 requires-python = ">=3.11"
 license = "Apache-2.0"
 license-files = ["LICENSE", "NOTICE"]
-dependencies = ["accelerate>=1.13,<2", "numpy>=1.26,<3", "torch>=2.8,<3", "transformers>=5.27.1,<6"]
+dependencies = [
+    "accelerate==1.16.0",
+    "numpy==2.4.5; python_version == '3.11'",
+    "numpy==2.5.5; python_version >= '3.12'",
+    "tokenizers==0.23.3",
+    "torch==2.14.1",
+    "transformers==5.27.1",
+]
 
 [project.optional-dependencies]
-vision = ["Pillow>=11", "torchvision"]
+vision = ["Pillow==13.0.0", "torchvision==0.29.1"]
+
+[dependency-groups]
+build = ["setuptools==84.2.1"]
 
 [tool.setuptools.packages.find]
 include = ["airllm_gguf*"]
