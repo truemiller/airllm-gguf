@@ -8,7 +8,7 @@ Code adapted from: https://github.com/lyogavin/airllm
 
 **The trade-off is speed.** On an RTX 4080, AirLLM ran a 17.28 GiB model with 622 MiB of GPU memory reserved by PyTorch. Its second token took 12 seconds. llama.cpp generated about 7 to 20 tokens per second across its tested configurations, including a CPU-only run.
 
-![Scatter plot of reported GPU memory and text generation speed. AirLLM is near the bottom left, with low reported memory and slow generation. The llama.cpp configurations are higher on the chart, including CPU-only at zero GPU offload.](docs/rtx-4080-benchmark.png)
+![GPU memory and text generation speed. AirLLM reserved 622 MiB in PyTorch and took 12.0 seconds for its second token. llama.cpp reached 19.9 to 20.3 tokens/s at 9.8 GiB, 11.6 to 12.3 tokens/s at 1.6 GiB, and 7.4 to 8.0 tokens/s with no GPU offload.](docs/rtx-4080-benchmark.png)
 
 AirLLM reports peak memory reserved by PyTorch and plots the rate implied by its second token. llama.cpp reports additional GPU-wide memory and rates over 64 tokens. The CPU-only point at zero indicates no GPU offload. [Full measurements and test setup](BENCHMARK.md)
 
