@@ -1,8 +1,25 @@
 # RTX 4080 measurements
 
+## Matched text generation
+
+Each pair of runs used the same checkpoint, prompt token IDs, 4,096-token context and 16 generated tokens. The prompt was "List the integers from 1 to 50 in order, separated by spaces." It was formatted and tokenised once per model with AirLLM's chat template, then passed as token IDs to both loaders. Both loaders used greedy decoding and four CPU threads. Neither used a vision projector.
+
+| Checkpoint | Loader | Prompt tokens | Output tokens | Peak added GPU memory | Generation time |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Qwen3 0.6B Q4_0 | AirLLM GGUF | 25 | 16 | 1.01 GiB | 99.0 s |
+| Qwen3 0.6B Q4_0 | llama.cpp | 25 | 16 | 1.05 GiB | 0.39 s |
+| Qwen3-VL 30B-A3B Q4_K_M | AirLLM GGUF | 25 | 16 | 1.70 GiB | 237.1 s |
+| Qwen3-VL 30B-A3B Q4_K_M | llama.cpp | 25 | 16 | 9.85 GiB | 1.83 s |
+
+Time covers one generation request per loader and model, including prompt processing and excluding model startup. Peak added GPU memory is the highest whole-device reading during model startup and generation minus the median idle reading immediately before startup. The sampler ran about every 50 ms. Desktop GPU activity can affect both readings.
+
+AirLLM used PyTorch 2.11.0 with CUDA 12.8 and Transformers 5.27.1, with a 1 GiB PyTorch allocator cap on the 30B run. llama.cpp used the LM Studio CUDA backend 2.87.0 (commit `0980447`), with all layers on the GPU for Qwen3 0.6B. For Qwen3-VL 30B it kept the expert weights for the first 24 layers in system RAM and offloaded the remaining model weights to the GPU.
+
+## Earlier short tests
+
 The test host used Windows, a Ryzen 9 5950X, 64 GiB of system RAM and a 16 GiB RTX 4080. The Qwen3-VL-30B-A3B Q4_K_M checkpoint was 17.28 GiB on disk. The tests used short prompts with a 4,096-token context configured. These measurements are for the stated workloads and software, and do not establish a minimum physical GPU size.
 
-## AirLLM GGUF release candidate
+### AirLLM GGUF release candidate
 
 | Workload | PyTorch allocator cap | Peak PyTorch reserved | First token | Next token |
 | --- | ---: | ---: | ---: | ---: |
@@ -11,7 +28,7 @@ The test host used Windows, a Ryzen 9 5950X, 64 GiB of system RAM and a 16 GiB R
 
 The release candidate generated "Paris" and identified a blue synthetic image. Both runs used PyTorch 2.11.0 + CUDA 12.8 and Transformers 5.27.1, with four host threads, and left zero model parameters materialised after generation.
 
-## Earlier llama.cpp comparison
+### llama.cpp comparison
 
 | Setting | Additional whole-device VRAM | Text decode |
 | --- | ---: | ---: |

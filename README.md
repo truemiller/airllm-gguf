@@ -6,11 +6,11 @@ Code adapted from: https://github.com/lyogavin/airllm
 
 **Run larger GGUF models on GPUs with limited VRAM.** AirLLM GGUF streams weights into GPU memory as they are needed and releases them after use. That lets you try a larger checkpoint or keep the quantisation you want when the full set of weights will not fit on your card.
 
-**The trade-off is speed.** On an RTX 4080, AirLLM ran a 17.28 GiB model with 622 MiB of GPU memory reserved by PyTorch. Its second token took 12 seconds. llama.cpp generated about 7 to 20 tokens per second across its tested configurations, including a CPU-only run.
+**The trade-off is speed.** On an RTX 4080, AirLLM ran Qwen3-VL 30B with **1.70 GiB** of added GPU memory versus **9.85 GiB** with llama.cpp. Generating the same 16-token budget took **237.1 seconds** with AirLLM and **1.83 seconds** with llama.cpp.
 
-![GPU memory and text generation speed. AirLLM reserved 622 MiB in PyTorch and took 12.0 seconds for its second token. llama.cpp reached 19.9 to 20.3 tokens/s at 9.8 GiB, 11.6 to 12.3 tokens/s at 1.6 GiB, and 7.4 to 8.0 tokens/s with no GPU offload.](docs/rtx-4080-benchmark.png)
+![Grouped bars for peak added GPU memory and time to generate 16 tokens. On Qwen3 0.6B, AirLLM used 1.01 GiB and took 99.0 s, while llama.cpp used 1.05 GiB and took 0.39 s. On Qwen3-VL 30B, AirLLM used 1.70 GiB and took 237.1 s, while llama.cpp used 9.85 GiB and took 1.83 s.](docs/rtx-4080-benchmark.png)
 
-AirLLM reports peak memory reserved by PyTorch and plots the rate implied by its second token. llama.cpp reports additional GPU-wide memory and rates over 64 tokens. The CPU-only point at zero indicates no GPU offload. [Full measurements and test setup](BENCHMARK.md)
+Each pair uses the same checkpoint, 25 input tokens and 16 output tokens. Memory is the peak increase across the GPU. Time includes prompt processing and starts after the model loads. [Full measurements and test setup](BENCHMARK.md#matched-text-generation)
 
 ## Why GGUF matters here
 
@@ -73,6 +73,8 @@ finally:
 For CUDA, set `device="cuda:0"`. For images, use an environment with vision support, pass `mmproj="model.mmproj-f16.gguf"` when opening the model, and use `model.processor` to render the chat prompt and prepare the image input. The benchmark includes a complete image example.
 
 ## Benchmark
+
+The commands below reproduce the earlier short AirLLM tests. The chart uses the separate [matched text generation runs](BENCHMARK.md#matched-text-generation).
 
 ```sh
 uv run --project environments/cuda --no-sync python examples/benchmark_gguf.py model.Q4_K_M.gguf --context 4096 --max-vram-gib 1 --tokens 2 --repeat 1
