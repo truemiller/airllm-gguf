@@ -1,0 +1,19 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "airllm-gguf"
+version = "0.1.0"
+description = "Experimental AirLLM-style weight streaming for local Qwen3-VL MoE GGUF files"
+readme = "README.md"
+requires-python = ">=3.11"
+license = "Apache-2.0"
+license-files = ["LICENSE", "NOTICE"]
+dependencies = ["accelerate>=1.13,<2", "numpy>=1.26,<3", "torch>=2.8,<3", "transformers>=5.27.1,<6"]
+
+[project.optional-dependencies]
+vision = ["Pillow>=11", "torchvision"]
+
+[tool.setuptools.packages.find]
+include = ["airllm_gguf*"]

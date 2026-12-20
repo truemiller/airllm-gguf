@@ -1,0 +1,10 @@
+AirLLM GGUF
+
+This project contains an adaptation of AirLLM, available at
+https://github.com/lyogavin/airllm
+Upstream source revision: da92d6e2bbb5ed05c63bb829ebc34685eea102ed.
+AirLLM is distributed under the Apache License, Version 2.0.
+
+Changes include a local GGUF reader, Qwen3-VL MoE tensor mapping,
+selective expert decoding, and a GGUF-only adaptation of the layer
+scheduler. This distribution is independent of the upstream project.
