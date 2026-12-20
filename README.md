@@ -2,67 +2,75 @@
 
 # AirLLM GGUF
 
-**Run a large AI model on your own computer when the whole model is too big to fit in your graphics card's memory.** AirLLM GGUF loads one part of the model at a time, uses it, then frees that space for the next part. It reads the existing GGUF model file directly. The extra loading makes replies slower.
+**Run larger GGUF models on GPUs with limited VRAM.** AirLLM GGUF streams weights into GPU memory as they are needed and releases them after use. That lets you try a larger checkpoint or keep the quantisation you want when the full set of weights will not fit on your card.
 
-This is an experimental tool for people who want to study how large models run with limited graphics memory. If you want a chat app that replies quickly, the same model ran much faster in our llama.cpp comparison. [Benchmark results](BENCHMARK.md)
+In one short text test, a **17.28 GiB Qwen3-VL-30B-A3B checkpoint** ran on an RTX 4080 with **622 MiB of peak PyTorch-reserved GPU memory**. That figure measures the allocator, so it does not establish a minimum card size. The first token took about 33 seconds and the second about 12 seconds. [Benchmark setup and results](BENCHMARK.md)
 
-## What do LLM, GGUF and AirLLM mean?
+## Why GGUF matters here
 
-- **LLM** stands for **large language model**. It learns patterns from large amounts of data and generates text by predicting the next small piece, such as a word or part of a word. It can answer questions, summarise text or write code. Many research teams developed this class of model. A team at Google introduced the Transformer architecture in 2017, and Alibaba's Qwen team made the Qwen3-VL model tested here. [Transformer paper](https://research.google/pubs/attention-is-all-you-need/) | [Qwen3-VL project](https://github.com/QwenLM/Qwen3-VL)
-- **GGUF** is a model file format from the GGML project. A GGUF file stores the numbers a trained model uses, along with information a program needs to read them. Those numbers can be stored at lower precision to make the file smaller. [GGUF specification](https://github.com/ggml-org/ggml/blob/master/docs/gguf.md)
-- **AirLLM** is an open-source project started by GitHub user `lyogavin` to run large models by loading their layers as needed. **AirLLM GGUF** is this repository's unofficial adaptation. It was made so researchers and developers could try that same approach on an existing GGUF file using Python and PyTorch, without converting the file first. [Original AirLLM project](https://github.com/lyogavin/airllm)
+GGUF packages model weights and metadata for inference. Hugging Face often has several GGUF builds of the same checkpoint at different quantisation levels. A smaller file can still exceed your VRAM budget once the runner accounts for weights, the attention cache and temporary buffers. [Hugging Face guide to GGUF](https://huggingface.co/docs/hub/gguf)
 
-## How it works
+With AirLLM GGUF, you can use a compatible download directly in PyTorch without converting it first. The loader adapts AirLLM's layer-by-layer approach and, for supported mixture-of-experts models, reads only the expert weights selected for the current tokens. This gives developers a way to compare model sizes and quantisations on the same GPU and inspect what the runtime keeps in memory. [Original AirLLM project](https://github.com/lyogavin/airllm)
 
-Think of your graphics card's memory as a small workbench. The model file stays on your computer. AirLLM GGUF brings over the part it needs, does the calculation, and clears the workbench for the next part. When Qwen has several alternative parts for a calculation, it loads only the ones Qwen selects. This cycle repeats as the model writes its response.
+## When to use it
 
-## Benefits and trade-offs
-
-| Benefits | Trade-offs |
-| --- | --- |
-| **Use less graphics memory.** A short text test with a 17.28 GiB model file peaked at 622 MiB reserved by PyTorch on an RTX 4080. | **Wait longer for replies.** The first piece of text took about 33 seconds on that test. The next took about 12 seconds. |
-| **Use the GGUF file you already have**, provided it is compatible. The tool can run locally and offline. | **Compatibility is narrow.** The current version supports compatible Qwen3-VL MoE files. Images need a matching companion file. |
-| **Inspect and experiment with the loading process in Python.** The loader makes it possible to see which weights are needed and when they can be released. | **Other memory costs still matter.** Longer conversations, more images and multiple prompts can increase memory use. The benchmark is for a short test on one machine. |
-
-[Measurements, hardware and comparison](BENCHMARK.md)
+- **Model fit is the priority.** Try a larger compatible checkpoint on hardware you already own, or study how much GPU memory different loading strategies need.
+- **Speed is the trade-off.** Moving and unpacking weights repeatedly adds latency. In our tests, llama.cpp was much faster for interactive use, including in its CPU-only configuration. See the [benchmark comparison](BENCHMARK.md) for the different workloads and memory measurements.
+- **Leave room for the workload.** Longer contexts, more images and larger batches can raise memory use even when model weights are streamed.
 
 ## Supported models
 
-The initial release supports local, single-file little-endian GGUF v3 checkpoints with architecture `qwen3vlmoe`, the Qwen2-family tokenizer metadata and F32, F16, Q4_K or Q6_K tensors. The tested model is a 17.28 GiB Qwen3-VL-30B-A3B Q4_K_M checkpoint, with its matching F16 vision projector for images. Model files are separate from this repository. Verify compatibility before assuming that another model or quantisation will work.
+Start with one of these small models for text. Download a compatible file separately and pass its local path to `AutoModel.from_pretrained`.
+
+| Tested checkpoint | GGUF architecture | Tested use |
+| --- | --- | --- |
+| [Qwen3 0.6B](https://huggingface.co/ggml-org/Qwen3-0.6B-GGUF), Q4_0 | `qwen3` | Text |
+| [Qwen3.5 0.8B](https://huggingface.co/axteam/Qwen3.5-0.8B-GGUF), Q4_K_M | `qwen35` | Text |
+| [Gemma 3 1B IT](https://huggingface.co/ggml-org/gemma-3-1b-it-GGUF), Q4_K_M | `gemma3` | Text |
+| [Llama 3.2 1B Instruct](https://huggingface.co/bartowski/Llama-3.2-1B-Instruct-GGUF), Q4_K_M | `llama` (Llama 3 BPE) | Text |
+| [Qwen3.8 community 9B distillation](https://huggingface.co/mradermacher/Qwen3.8-9B-Distill-uncensored-heretic-GGUF), Q8_0 | `qwen35` | Text |
+| [Qwen3-VL 30B-A3B](https://huggingface.co/mradermacher/Huihui-Qwen3-VL-30B-A3B-Instruct-abliterated-GGUF), Q4_K_M | `qwen3vlmoe` | Text and images with the matching F16 projector |
+
+The loader accepts single-file, little-endian GGUF v3 files with supported tensor layouts. How well a file works depends on its architecture, tokenizer and actual tensor types. See [compatibility details](COMPATIBILITY.md).
+
+By default the loader rejects supported-architecture files with 40 billion or more stored tensor elements. Pass `allow_large_models=True` to lift that check when experimenting on your own. The option does not add support for other architectures.
 
 ## Quick start
 
-Use Python 3.11 or newer. For CUDA, install the PyTorch build for your system first. [PyTorch installation](https://pytorch.org/get-started/locally/)
+Use Python 3.11 or newer and [uv](https://docs.astral.sh/uv/getting-started/installation/). The commands below install the versions and wheel hashes recorded in the repository, then build the local package offline.
 
 ```sh
-python -m pip install .
+uv sync --project environments/cpu --locked --no-build --no-install-package airllm-gguf --group build
+uv sync --project environments/cpu --locked --offline --no-build-isolation --group build
 ```
+
+For CPU vision support, add `--extra vision` to **both** commands. On Windows or Linux with a compatible NVIDIA driver, use `environments/cuda` in both commands for the CUDA 13.0 build, which includes vision support. Use `uv run --project environments/cpu --no-sync python` or the equivalent CUDA command to start Python in the selected environment. See [dependency audit and update instructions](DEPENDENCY-AUDIT.md).
 
 ```python
 from airllm_gguf import AutoModel
 
 model = AutoModel.from_pretrained(
-    "model.Q4_K_M.gguf", device="cuda:0", max_seq_len=4096,
+    "model.Q4_K_M.gguf", device="cpu", max_seq_len=4096,
 )
 try:
     messages = [{"role": "user", "content": "What is the capital of France?"}]
     prompt = model.tokenizer.apply_chat_template(
         messages, tokenize=False, add_generation_prompt=True,
     )
-    inputs = model.tokenizer(prompt, return_tensors="pt").to(model.device)
+    inputs = model.tokenizer(prompt, add_special_tokens=False, return_tensors="pt").to(model.device)
     output = model.generate(**inputs, max_new_tokens=8, do_sample=False)
     print(model.tokenizer.decode(output[0, inputs.input_ids.shape[-1]:], skip_special_tokens=True))
 finally:
     model.close()
 ```
 
-For images, install with `python -m pip install ".[vision]"`, pass `mmproj="model.mmproj-f16.gguf"` when opening the model, and use `model.processor` to render the chat prompt and prepare the image input. The benchmark includes a complete image example.
+For CUDA, set `device="cuda:0"`. For images, use an environment with vision support, pass `mmproj="model.mmproj-f16.gguf"` when opening the model, and use `model.processor` to render the chat prompt and prepare the image input. The benchmark includes a complete image example.
 
 ## Benchmark
 
 ```sh
-python examples/benchmark_gguf.py model.Q4_K_M.gguf --context 4096 --max-vram-gib 1 --tokens 2 --repeat 1
-python examples/benchmark_gguf.py model.Q4_K_M.gguf --mmproj model.mmproj-f16.gguf --context 4096 --max-vram-gib 4 --tokens 2 --repeat 1
+uv run --project environments/cuda --no-sync python examples/benchmark_gguf.py model.Q4_K_M.gguf --context 4096 --max-vram-gib 1 --tokens 2 --repeat 1
+uv run --project environments/cuda --no-sync python examples/benchmark_gguf.py model.Q4_K_M.gguf --mmproj model.mmproj-f16.gguf --context 4096 --max-vram-gib 4 --tokens 2 --repeat 1
 ```
 
 The memory cap applies to the PyTorch allocator in the benchmark process. The reserved memory metric excludes driver allocations and other processes. See [measurements and comparison](BENCHMARK.md) for the tested workloads.
