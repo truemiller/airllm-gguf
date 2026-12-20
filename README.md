@@ -6,7 +6,7 @@ Code adapted from: https://github.com/lyogavin/airllm
 
 **Run larger GGUF models on GPUs with limited VRAM.** AirLLM GGUF streams weights into GPU memory as they are needed and releases them after use. That lets you try a larger checkpoint or keep the quantisation you want when the full set of weights will not fit on your card.
 
-In one short text test, a **17.28 GiB Qwen3-VL-30B-A3B checkpoint** ran on an RTX 4080 with **622 MiB of peak PyTorch-reserved GPU memory**. That figure measures the allocator, so it does not establish a minimum card size. The first token took about 33 seconds and the second about 12 seconds. [Benchmark setup and results](BENCHMARK.md)
+In one short text test, a **17.28 GiB Qwen3-VL-30B-A3B checkpoint** ran on an RTX 4080 with **622 MiB of peak PyTorch-reserved GPU memory**. That figure measures the allocator, so it does not establish a minimum card size. The first token took about 33 seconds and the second about 12 seconds. [See the benchmark chart](#benchmark).
 
 ## Why GGUF matters here
 
@@ -69,6 +69,12 @@ finally:
 For CUDA, set `device="cuda:0"`. For images, use an environment with vision support, pass `mmproj="model.mmproj-f16.gguf"` when opening the model, and use `model.processor` to render the chat prompt and prepare the image input. The benchmark includes a complete image example.
 
 ## Benchmark
+
+**AirLLM ran a 17.28 GiB model with about 0.6 GiB reserved by PyTorch for text generation.** Its second token took 12 seconds. llama.cpp generated about 7 to 20 tokens per second across the tested configurations, including the CPU-only run.
+
+![Reported GPU memory and text decode speed for AirLLM GGUF and three llama.cpp configurations on an RTX 4080.](docs/rtx-4080-benchmark.png)
+
+The memory bars use different measurements. AirLLM reports what PyTorch reserved, while llama.cpp reports the increase across the whole GPU. The speed chart shows AirLLM's second token as a rate of about 0.08 tokens per second. Each llama.cpp rate covers a 64-token run. [Exact values and test setup](BENCHMARK.md)
 
 ```sh
 uv run --project environments/cuda --no-sync python examples/benchmark_gguf.py model.Q4_K_M.gguf --context 4096 --max-vram-gib 1 --tokens 2 --repeat 1
