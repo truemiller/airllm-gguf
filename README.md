@@ -2,6 +2,8 @@
 
 # AirLLM GGUF
 
+Code adapted from: https://github.com/lyogavin/airllm
+
 **Run larger GGUF models on GPUs with limited VRAM.** AirLLM GGUF streams weights into GPU memory as they are needed and releases them after use. That lets you try a larger checkpoint or keep the quantisation you want when the full set of weights will not fit on your card.
 
 In one short text test, a **17.28 GiB Qwen3-VL-30B-A3B checkpoint** ran on an RTX 4080 with **622 MiB of peak PyTorch-reserved GPU memory**. That figure measures the allocator, so it does not establish a minimum card size. The first token took about 33 seconds and the second about 12 seconds. [Benchmark setup and results](BENCHMARK.md)
