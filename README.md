@@ -1,14 +1,28 @@
 # AirLLM GGUF
 
-AirLLM GGUF is an unofficial, experimental adaptation of [AirLLM](https://github.com/lyogavin/airllm) for local Qwen3-VL MoE GGUF inference in PyTorch. It is useful for studying model execution and weight placement on GPUs that cannot hold the whole checkpoint. It prioritises low GPU weight residency. Use a production GGUF runtime if your priority is interactive generation speed.
+**Run a large AI model on your own computer when the whole model is too big to fit in your graphics card's memory.** AirLLM GGUF loads one part of the model at a time, uses it, then frees that space for the next part. It reads the existing GGUF model file directly. The extra loading makes replies slower.
+
+This is an experimental tool for people who want to study how large models run with limited graphics memory. If you want a chat app that replies quickly, the same model ran much faster in our llama.cpp comparison. [Benchmark results](BENCHMARK.md)
+
+## What do LLM, GGUF and AirLLM mean?
+
+- **LLM** stands for **large language model**. It learns patterns from large amounts of data and generates text by predicting the next small piece, such as a word or part of a word. It can answer questions, summarise text or write code. Many research teams developed this class of model. A team at Google introduced the Transformer architecture in 2017, and Alibaba's Qwen team made the Qwen3-VL model tested here. [Transformer paper](https://research.google/pubs/attention-is-all-you-need/) | [Qwen3-VL project](https://github.com/QwenLM/Qwen3-VL)
+- **GGUF** is a model file format from the GGML project. A GGUF file stores the numbers a trained model uses, along with information a program needs to read them. Those numbers can be stored at lower precision to make the file smaller. [GGUF specification](https://github.com/ggml-org/ggml/blob/master/docs/gguf.md)
+- **AirLLM** is an open-source project started by GitHub user `lyogavin` to run large models by loading their layers as needed. **AirLLM GGUF** is this repository's unofficial adaptation. It was made so researchers and developers could try that same approach on an existing GGUF file using Python and PyTorch, without converting the file first. [Original AirLLM project](https://github.com/lyogavin/airllm)
 
 ## How it works
 
-1. The reader memory-maps the original GGUF file read-only and indexes its tensors. GGUF stores quantised weights along with model and tokenizer metadata. [GGUF format](https://github.com/ggml-org/ggml/blob/master/docs/gguf.md)
-2. The adapter creates a native Transformers model with empty parameters. AirLLM-style hooks load each decoder layer before its forward pass, can prefetch the next layer on the host, and evict weights after use.
-3. Qwen's router selects the experts for each token. The adapter reads only the selected expert slices and dequantises them in bounded groups. It reads token embedding rows on demand. For image requests, it loads the matching vision encoder and projector and evicts their weights once image features have been computed.
+Think of your graphics card's memory as a small workbench. The model file stays on your computer. AirLLM GGUF brings over the part it needs, does the calculation, and clears the workbench for the next part. When Qwen has several alternative parts for a calculation, it loads only the ones Qwen selects. This cycle repeats as the model writes its response.
 
-This avoids a fully dequantised checkpoint and makes the streaming policy accessible to Python experiments. The attention cache and intermediate tensors still consume memory. Longer contexts, batches and image inputs change the peak. Repeated weight transfers and dequantisation dominate latency in the measured configuration.
+## Benefits and trade-offs
+
+| Benefits | Trade-offs |
+| --- | --- |
+| **Use less graphics memory.** A short text test with a 17.28 GiB model file peaked at 622 MiB reserved by PyTorch on an RTX 4080. | **Wait longer for replies.** The first piece of text took about 33 seconds on that test. The next took about 12 seconds. |
+| **Use the GGUF file you already have**, provided it is compatible. The tool can run locally and offline. | **Compatibility is narrow.** The current version supports compatible Qwen3-VL MoE files. Images need a matching companion file. |
+| **Inspect and experiment with the loading process in Python.** The loader makes it possible to see which weights are needed and when they can be released. | **Other memory costs still matter.** Longer conversations, more images and multiple prompts can increase memory use. The benchmark is for a short test on one machine. |
+
+[Measurements, hardware and comparison](BENCHMARK.md)
 
 ## Supported models
 
